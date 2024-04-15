@@ -1,55 +1,75 @@
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const helmet = require('helmet');
 require('dotenv').config();
 
-const express = require('express');
-const cors = require('cors');
-const mongoose = require('mongoose');
-
-const authRoutes = require('./routes/auth');
-const equipmentRoutes = require('./routes/equipment');
-const friendRoutes = require('./routes/friends');
-const loanRoutes = require('./routes/loans');
+const routes = require('./routes');
 const { errorHandler } = require('./middleware/errorHandler');
-const { startReminderScheduler } = require('./services/reminderService');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
 
-// Middleware
+// Security middleware
+app.use(helmet());
 app.use(cors());
-app.use(express.json());
+
+// Body parsing
+app.use(express.json({ limit: '10kb' }));
+app.use(express.urlencoded({ extended: true }));
+
+// Request logging in development
+if (process.env.NODE_ENV === 'development') {
+  app.use((req, res, next) => {
+    console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
+    next();
+  });
+}
+
+// API routes
+app.use('/api', routes);
 
 // Health check endpoint
 app.get('/health', (req, res) => {
-	res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({ 
+    status: 'ok', 
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime()
+  });
 });
 
-// API Routes
-app.use('/api/auth', authRoutes);
-app.use('/api/equipment', equipmentRoutes);
-app.use('/api/friends', friendRoutes);
-app.use('/api/loans', loanRoutes);
+// 404 handler
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    error: `Route ${req.originalUrl} not found`
+  });
+});
 
-// Error handling middleware
+// Global error handler
 app.use(errorHandler);
 
-// Database connection and server start
-const startServer = async () => {
-	try {
-		await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/gearlocker');
-		console.log('Connected to MongoDB');
+// Database connection
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/gearlocker';
 
-		// Start the reminder scheduler for due date notifications
-		startReminderScheduler();
+mongoose.connect(MONGODB_URI)
+  .then(() => {
+    console.log('Connected to MongoDB');
+    
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => {
+      console.log(`GearLocker API running on port ${PORT}`);
+      console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+    });
+  })
+  .catch((err) => {
+    console.error('MongoDB connection error:', err.message);
+    process.exit(1);
+  });
 
-		app.listen(PORT, () => {
-			console.log(`GearLocker API running on port ${PORT}`);
-		});
-	} catch (error) {
-		console.error('Failed to start server:', error.message);
-		process.exit(1);
-	}
-};
-
-startServer();
+// Handle unhandled promise rejections
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled Rejection:', err.message);
+  process.exit(1);
+});
 
 module.exports = app;
